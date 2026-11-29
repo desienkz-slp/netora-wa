@@ -580,7 +580,22 @@ async function initSession(sessionId) {
 }
 
 // ==========================================
-// --- AUTO-DELETE STALE SESSIONS (> 24 JAM TIDAK TERHUBUNG) ---
+// --- HELPER CEK STATUS REGISTRASI SESI ---
+// ==========================================
+function isSessionRegistered(sessionDir) {
+    try {
+        const credsFile = path.join(sessionDir, 'creds.json');
+        if (!fs.existsSync(credsFile)) return false;
+        const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+        // Sesi yang sudah scan QR memiliki creds.me ({ id, name }), atau creds.registered === true
+        return !!(creds.me || creds.registered);
+    } catch (_) {
+        return false;
+    }
+}
+
+// ==========================================
+// --- AUTO-DELETE STALE SESSIONS (> 24 JAM BELUM SCAN QR / TIDAK TERHUBUNG) ---
 // ==========================================
 function cleanupStaleSessions() {
     const cfg = loadConfig();
@@ -594,33 +609,26 @@ function cleanupStaleSessions() {
     sessions.forEach((session, sessionId) => {
         if (!session) return;
         const sessionDir = path.join(SESSIONS_DIR, sessionId);
-        let isRegistered = false;
-        try {
-            const credsFile = path.join(sessionDir, 'creds.json');
-            if (fs.existsSync(credsFile)) {
-                const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
-                isRegistered = !!creds.registered;
-            }
-        } catch (_) {}
+        const isRegistered = isSessionRegistered(sessionDir);
 
-        const disconnectedDuration = session.disconnectedSince ? (now - session.disconnectedSince) : 0;
-        const sessionAge = now - (session.createdAt || now);
+        // Hanya bersihkan sesi yang BELUM PERNAH scan QR / belum terdaftar dan umurnya > maxHours
+        if (!isRegistered) {
+            const sessionAge = now - (session.createdAt || now);
+            if (sessionAge > maxAgeMs) {
+                console.log(`[AutoCleanup] 🗑️ Menghapus sesi belum scan QR [${sessionId}] (> ${maxHours} jam).`);
+                try {
+                    if (session.sock) {
+                        session.sock.ev.removeAllListeners('connection.update');
+                        if (session.sock.ws) session.sock.ws.close();
+                    }
+                } catch (_) {}
 
-        // Hapus jika: belum pernah scan QR > maxHours ATAU terputus terus-menerus > maxHours
-        if ((!isRegistered && sessionAge > maxAgeMs) || (disconnectedDuration > maxAgeMs)) {
-            console.log(`[AutoCleanup] 🗑️ Menghapus sesi [${sessionId}] karena tidak terhubung > ${maxHours} jam.`);
-            try {
-                if (session.sock) {
-                    session.sock.ev.removeAllListeners('connection.update');
-                    if (session.sock.ws) session.sock.ws.close();
+                sessions.delete(sessionId);
+                if (fs.existsSync(sessionDir)) {
+                    try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (_) {}
                 }
-            } catch (_) {}
-
-            sessions.delete(sessionId);
-            if (fs.existsSync(sessionDir)) {
-                try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (_) {}
+                cleanedCount++;
             }
-            cleanedCount++;
         }
     });
 
@@ -632,14 +640,7 @@ function cleanupStaleSessions() {
                 const dirPath = path.join(SESSIONS_DIR, dir);
                 const stat = fs.statSync(dirPath);
                 if (stat.isDirectory()) {
-                    const credsFile = path.join(dirPath, 'creds.json');
-                    let isRegistered = false;
-                    if (fs.existsSync(credsFile)) {
-                        try {
-                            const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
-                            isRegistered = !!creds.registered;
-                        } catch (_) {}
-                    }
+                    const isRegistered = isSessionRegistered(dirPath);
                     const dirAgeMs = now - (stat.birthtimeMs || stat.mtimeMs || now);
                     if (!isRegistered && dirAgeMs > maxAgeMs) {
                         console.log(`[AutoCleanup] 🗑️ Menghapus folder sesi belum scan QR [${dir}] (> ${maxHours} jam).`);
@@ -680,15 +681,8 @@ function resumeAllSessions() {
         const dirPath = path.join(SESSIONS_DIR, dir);
         const stat = fs.statSync(dirPath);
         if (stat.isDirectory()) {
-            // Cek apakah sesi ini belum pernah terdaftar dan sudah lebih dari 24 jam
-            const credsFile = path.join(dirPath, 'creds.json');
-            let isRegistered = false;
-            if (fs.existsSync(credsFile)) {
-                try {
-                    const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
-                    isRegistered = !!creds.registered;
-                } catch (_) {}
-            }
+            // Hanya hapus sesi yang belum pernah scan QR dan umurnya > 24 jam
+            const isRegistered = isSessionRegistered(dirPath);
             const dirAgeMs = now - (stat.birthtimeMs || stat.mtimeMs || now);
             if (!isRegistered && dirAgeMs > maxAgeMs) {
                 console.log(`[Startup] 🗑️ Menghapus sesi kedaluwarsa belum scan QR: ${dir}`);
