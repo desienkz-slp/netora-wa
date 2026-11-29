@@ -138,6 +138,7 @@ Contoh struktur terbaru:
 | GET | `/api/groups?sessionId=...` | Ambil daftar group |
 | GET | `/api/sessions` | List semua session |
 | POST | `/api/session/reconnect` | Reconnect session |
+| POST | `/api/session/repair` | Repair / bersihkan cache ratchet desync tanpa logout |
 | POST | `/api/session/logout` | Logout WA session |
 | POST | `/api/session/delete` | Hapus session |
 | POST | `/api/settings/auth` | Ganti login dashboard |
@@ -188,7 +189,69 @@ Contoh struktur terbaru:
 
 ---
 
-## 🔁 Auto Update System (Server)
+## 🔄 Panduan Cara Update Sistem
+
+Terdapat 3 cara untuk memperbarui NETORA WA Gateway ke versi terbaru dari GitHub:
+
+### Cara 1: 1-Click Update dari Dashboard (Paling Mudah)
+1. Buka Dashboard Web NETORA WA Gateway (`http://IP_SERVER:3000`).
+2. Login menggunakan akun admin Anda.
+3. Di navbar / header dashboard, periksa indikator versi. Jika ada commit terbaru di GitHub, tombol **Update** akan aktif / menyala.
+4. Klik tombol **Update**. Sistem akan menjalankan `git pull origin main`, menginstal dependency baru, dan me-restart service PM2 secara otomatis tanpa downtime yang lama.
+
+---
+
+### Cara 2: Update Manual via SSH (Terminal Server)
+Jika ingin melakukan update langsung melalui terminal server (misalnya saat server 172.18.20.141):
+```bash
+# 1. Masuk ke server via SSH
+ssh root@172.18.20.141
+
+# 2. Masuk ke folder aplikasi
+cd /var/www/netora-wa
+
+# 3. Tarik perubahan terbaru dari GitHub
+git pull origin main
+
+# 4. Update dependensi (jika ada pembaruan package)
+npm install --omit=dev
+
+# 5. Restart service PM2
+pm2 restart netora-wa
+
+# 6. Verifikasi status dan log service
+pm2 status
+pm2 logs netora-wa --lines 30 --nostream
+```
+
+---
+
+### Cara 3: Melalui HTTP API (Automation / Script)
+Anda dapat memicu pembaruan sistem secara remote menggunakan cURL:
+```bash
+curl -X POST http://IP_SERVER:3000/api/system/trigger-update \
+  -u superadmin:admin123
+```
+
+---
+
+## 🛠️ Panduan Perbaikan Chat "Menunggu Pesan Ini..." (E2EE Desync)
+
+Jika terdapat pesan yang tertahan dengan keterangan *"Menunggu pesan ini. Ini mungkin membutuhkan waktu beberapa saat"* di WhatsApp penerima:
+
+1. **Via Dashboard**: Klik tombol **"Repair Kunci"** (warna ungu) pada baris device terkait.
+2. **Via cURL API**:
+   ```bash
+   curl -X POST http://IP_SERVER:3000/api/session/repair \
+     -H "Content-Type: application/json" \
+     -u superadmin:admin123 \
+     -d '{"sessionId": "nama-device"}'
+   ```
+*Fitur ini akan membersihkan cache ratchet kunci yang desinkronisasi dan membangun ulang sesi secara otomatis **tanpa perlu scan QR ulang**.*
+
+---
+
+## 🔁 Auto Update System (Server Timer)
 
 Cek timer:
 ```bash
