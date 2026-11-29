@@ -37,6 +37,7 @@ const DEFAULT_CONFIG = {
     username: 'superadmin',
     password: 'admin123',
     queueDelayMs: 1500,
+    autoDeleteUnconnectedHours: 24, // Hapus otomatis sesi yang tidak terhubung > 24 jam
     hermesWebhook: {
         enabled: false,
         url: '',
@@ -122,6 +123,7 @@ function loadConfig() {
             ...DEFAULT_CONFIG,
             ...raw,
             queueDelayMs: Number(raw.queueDelayMs) || DEFAULT_CONFIG.queueDelayMs,
+            autoDeleteUnconnectedHours: Number(raw.autoDeleteUnconnectedHours) || DEFAULT_CONFIG.autoDeleteUnconnectedHours,
             hermesWebhook: {
                 ...DEFAULT_CONFIG.hermesWebhook,
                 ...(raw.hermesWebhook || {})
@@ -382,13 +384,33 @@ async function initSession(sessionId) {
         }
     });
 
+    let folderCreatedAt = Date.now();
+    try {
+        if (fs.existsSync(sessionDir)) {
+            const stat = fs.statSync(sessionDir);
+            folderCreatedAt = stat.birthtimeMs || stat.mtimeMs || Date.now();
+        }
+    } catch (_) {}
+
+    const existingSession = sessions.get(sessionId);
+    const createdAt = existingSession?.createdAt || folderCreatedAt;
+    const disconnectedSince = existingSession?.disconnectedSince || Date.now();
+
     // Simpan ke memory map
-    sessions.set(sessionId, { sock: sock, qr: null, qrUpdatedAt: null, connected: false });
+    sessions.set(sessionId, {
+        sock: sock,
+        qr: null,
+        qrUpdatedAt: null,
+        connected: false,
+        createdAt,
+        disconnectedSince
+    });
 
     // Event Listener
     sock.ev.on('connection.update', (update) => {
         const { connection, lastDisconnect, qr } = update;
         const currentSession = sessions.get(sessionId);
+        if (!currentSession) return;
 
         if (qr) {
             currentSession.qr = qr;
@@ -399,6 +421,9 @@ async function initSession(sessionId) {
         if (connection === 'close') {
             currentSession.connected = false;
             currentSession.qr = null;
+            if (!currentSession.disconnectedSince) {
+                currentSession.disconnectedSince = Date.now();
+            }
             const shouldReconnect = lastDisconnect.error?.output?.statusCode !== DisconnectReason.loggedOut;
             console.log(`[${sessionId}] Koneksi terputus, reconnecting:`, shouldReconnect);
             
@@ -415,6 +440,7 @@ async function initSession(sessionId) {
         } else if (connection === 'open') {
             currentSession.connected = true;
             currentSession.qr = null;
+            currentSession.disconnectedSince = null;
             console.log(`[${sessionId}] ✅ WA Berhasil Terhubung!`);
             if (getQueue(sessionId).length > 0) {
                 processQueue(sessionId);
@@ -553,19 +579,134 @@ async function initSession(sessionId) {
     });
 }
 
+// ==========================================
+// --- AUTO-DELETE STALE SESSIONS (> 24 JAM TIDAK TERHUBUNG) ---
+// ==========================================
+function cleanupStaleSessions() {
+    const cfg = loadConfig();
+    const maxHours = Number(cfg.autoDeleteUnconnectedHours) || 24;
+    const maxAgeMs = maxHours * 60 * 60 * 1000;
+    const now = Date.now();
+
+    let cleanedCount = 0;
+
+    // 1. Periksa sesi yang aktif di memori
+    sessions.forEach((session, sessionId) => {
+        if (!session) return;
+        const sessionDir = path.join(SESSIONS_DIR, sessionId);
+        let isRegistered = false;
+        try {
+            const credsFile = path.join(sessionDir, 'creds.json');
+            if (fs.existsSync(credsFile)) {
+                const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+                isRegistered = !!creds.registered;
+            }
+        } catch (_) {}
+
+        const disconnectedDuration = session.disconnectedSince ? (now - session.disconnectedSince) : 0;
+        const sessionAge = now - (session.createdAt || now);
+
+        // Hapus jika: belum pernah scan QR > maxHours ATAU terputus terus-menerus > maxHours
+        if ((!isRegistered && sessionAge > maxAgeMs) || (disconnectedDuration > maxAgeMs)) {
+            console.log(`[AutoCleanup] 🗑️ Menghapus sesi [${sessionId}] karena tidak terhubung > ${maxHours} jam.`);
+            try {
+                if (session.sock) {
+                    session.sock.ev.removeAllListeners('connection.update');
+                    if (session.sock.ws) session.sock.ws.close();
+                }
+            } catch (_) {}
+
+            sessions.delete(sessionId);
+            if (fs.existsSync(sessionDir)) {
+                try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (_) {}
+            }
+            cleanedCount++;
+        }
+    });
+
+    // 2. Periksa folder sesi di disk yang belum terdaftar dan umurnya > maxHours
+    try {
+        if (fs.existsSync(SESSIONS_DIR)) {
+            const dirs = fs.readdirSync(SESSIONS_DIR);
+            for (const dir of dirs) {
+                const dirPath = path.join(SESSIONS_DIR, dir);
+                const stat = fs.statSync(dirPath);
+                if (stat.isDirectory()) {
+                    const credsFile = path.join(dirPath, 'creds.json');
+                    let isRegistered = false;
+                    if (fs.existsSync(credsFile)) {
+                        try {
+                            const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+                            isRegistered = !!creds.registered;
+                        } catch (_) {}
+                    }
+                    const dirAgeMs = now - (stat.birthtimeMs || stat.mtimeMs || now);
+                    if (!isRegistered && dirAgeMs > maxAgeMs) {
+                        console.log(`[AutoCleanup] 🗑️ Menghapus folder sesi belum scan QR [${dir}] (> ${maxHours} jam).`);
+                        const s = sessions.get(dir);
+                        if (s && s.sock) {
+                            try {
+                                s.sock.ev.removeAllListeners('connection.update');
+                                if (s.sock.ws) s.sock.ws.close();
+                            } catch (_) {}
+                        }
+                        sessions.delete(dir);
+                        try { fs.rmSync(dirPath, { recursive: true, force: true }); } catch (_) {}
+                        cleanedCount++;
+                    }
+                }
+            }
+        }
+    } catch (err) {
+        console.error('[AutoCleanup] Gagal memindai direktori sesi:', err.message);
+    }
+
+    if (cleanedCount > 0) {
+        console.log(`[AutoCleanup] Selesai: ${cleanedCount} sesi kedaluwarsa berhasil dibersihkan.`);
+    }
+    return cleanedCount;
+}
+
 // Fungsi untuk me-resume semua sesi yang tersimpan di disk saat server Node di-restart
 function resumeAllSessions() {
     console.log('Membaca sesi tersimpan...');
+    const cfg = loadConfig();
+    const maxHours = Number(cfg.autoDeleteUnconnectedHours) || 24;
+    const maxAgeMs = maxHours * 60 * 60 * 1000;
+    const now = Date.now();
+
     const dirs = fs.readdirSync(SESSIONS_DIR);
     dirs.forEach(dir => {
-        const stat = fs.statSync(path.join(SESSIONS_DIR, dir));
+        const dirPath = path.join(SESSIONS_DIR, dir);
+        const stat = fs.statSync(dirPath);
         if (stat.isDirectory()) {
+            // Cek apakah sesi ini belum pernah terdaftar dan sudah lebih dari 24 jam
+            const credsFile = path.join(dirPath, 'creds.json');
+            let isRegistered = false;
+            if (fs.existsSync(credsFile)) {
+                try {
+                    const creds = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+                    isRegistered = !!creds.registered;
+                } catch (_) {}
+            }
+            const dirAgeMs = now - (stat.birthtimeMs || stat.mtimeMs || now);
+            if (!isRegistered && dirAgeMs > maxAgeMs) {
+                console.log(`[Startup] 🗑️ Menghapus sesi kedaluwarsa belum scan QR: ${dir}`);
+                try { fs.rmSync(dirPath, { recursive: true, force: true }); } catch (_) {}
+                return;
+            }
+
             console.log(`Menghidupkan ulang sesi: ${dir}`);
             initSession(dir);
         }
     });
 }
 resumeAllSessions();
+
+// Jalankan auto-cleanup periodik setiap 1 jam
+setInterval(cleanupStaleSessions, 60 * 60 * 1000);
+// Jalankan pengecekan pertama 30 detik setelah startup
+setTimeout(cleanupStaleSessions, 30 * 1000);
 
 
 // ==========================================
@@ -1012,6 +1153,21 @@ app.post('/api/session/delete', (req, res) => {
         res.status(500).json({ status: false, message: 'Gagal menghapus sesi.', error: e.message });
     }
 });
+
+// 9.1 Bersihkan Sesi Kedaluwarsa Manual (> 24 jam belum terhubung)
+app.post('/api/sessions/cleanup', (req, res) => {
+    try {
+        const cleanedCount = cleanupStaleSessions();
+        res.json({
+            status: true,
+            message: `Pembersihan sesi kedaluwarsa selesai. ${cleanedCount} sesi berhasil dibersihkan.`,
+            cleanedCount
+        });
+    } catch (e) {
+        res.status(500).json({ status: false, message: 'Gagal menjalankan pembersihan sesi.', error: e.message });
+    }
+});
+
 // ==========================================
 // --- SYSTEM UPDATE API ---
 // ==========================================

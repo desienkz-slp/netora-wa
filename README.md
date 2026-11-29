@@ -11,6 +11,7 @@ Aplikasi **Multi-Device WhatsApp Gateway** berbasis [Baileys](https://github.com
 - **Auto Resume Session**: Sesi tetap dipulihkan saat server restart.
 - **Send Personal & Group**: Kirim pesan ke nomor personal atau group `@g.us`.
 - **Session Control**: Start, QR scan, reconnect, logout, delete session.
+- **Auto-Cleanup Zombie Sessions**: Otomatis menghapus sesi yang belum scan QR atau terputus > 24 jam.
 
 ### Dashboard
 - **Dashboard UI**: Monitoring status semua device real-time.
@@ -102,6 +103,7 @@ Contoh struktur terbaru:
 {
   "username": "superadmin",
   "password": "admin123",
+  "autoDeleteUnconnectedHours": 24,
   "hermesWebhook": {
     "enabled": false,
     "url": "",
@@ -139,6 +141,7 @@ Contoh struktur terbaru:
 | GET | `/api/sessions` | List semua session |
 | POST | `/api/session/reconnect` | Reconnect session |
 | POST | `/api/session/repair` | Repair / bersihkan cache ratchet desync tanpa logout |
+| POST | `/api/sessions/cleanup` | Trigger manual pembersihan sesi kedaluwarsa (> 24 jam belum terhubung) |
 | POST | `/api/session/logout` | Logout WA session |
 | POST | `/api/session/delete` | Hapus session |
 | POST | `/api/settings/auth` | Ganti login dashboard |
