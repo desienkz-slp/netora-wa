@@ -1023,6 +1023,7 @@
                         <div class="action-btns">
                             ${session.status !== 'Connected' ? `<button class="btn-sm" style="background:#3b82f6;" onclick="showQr('${session.sessionId}')">Lihat QR</button>` : ''}
                             <button class="btn-sm" style="background:var(--warning);" onclick="reconnectSession('${session.sessionId}')">Reconnect</button>
+                            <button class="btn-sm" style="background:#8b5cf6;" title="Bersihkan kunci chat desync tanpa logout" onclick="repairSession('${session.sessionId}')">Repair Kunci</button>
                             <button class="btn-sm btn-destructive" onclick="logoutSession('${session.sessionId}')">Logout</button>
                             <button class="btn-sm" style="background:#475569;" onclick="deleteSession('${session.sessionId}')">Delete</button>
                         </div>
@@ -1242,6 +1243,22 @@
                 fetchSessions();
             } catch (error) {
                 showToast("Gagal menghubungi server untuk reconnect.");
+            }
+        }
+
+        async function repairSession(sessionId) {
+            if (!(await showConfirm(`Perbaiki kunci enkripsi sesi [${sessionId}]?\nIni akan membersihkan cache sesi yang desync tanpa perlu scan QR ulang.`))) return;
+            try {
+                const res = await fetch(`${API_URL}/api/session/repair`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sessionId })
+                });
+                const json = await res.json();
+                showToast(json.message);
+                fetchSessions();
+            } catch (error) {
+                showToast("Gagal menghubungi server untuk repair sesi.");
             }
         }
 

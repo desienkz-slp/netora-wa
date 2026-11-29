@@ -248,6 +248,40 @@ app.use(['/api', '/send'], (req, res, next) => {
 const sessions = new Map();
 
 // ==========================================
+// --- E2EE RETRY MESSAGE STORE (ANTI "WAITING FOR THIS MESSAGE") ---
+// ==========================================
+const MAX_MESSAGE_CACHE = 5000;
+const messageStore = new Map(); // messageId -> proto.IMessage
+
+function saveMessageToStore(id, messageProto) {
+    if (!id || !messageProto) return;
+    messageStore.set(String(id), messageProto);
+    if (messageStore.size > MAX_MESSAGE_CACHE) {
+        const oldestKey = messageStore.keys().next().value;
+        messageStore.delete(oldestKey);
+    }
+}
+
+function cleanStaleSessionCache(sessionDir) {
+    try {
+        if (!fs.existsSync(sessionDir)) return;
+        const files = fs.readdirSync(sessionDir);
+        const appStateFiles = files.filter(f => f.startsWith('app-state-sync-'));
+        if (appStateFiles.length > 50) {
+            const sorted = appStateFiles
+                .map(f => ({ name: f, time: fs.statSync(path.join(sessionDir, f)).mtimeMs }))
+                .sort((a, b) => a.time - b.time);
+            const toRemove = sorted.slice(0, sorted.length - 20);
+            for (const item of toRemove) {
+                try { fs.unlinkSync(path.join(sessionDir, item.name)); } catch (_) {}
+            }
+        }
+    } catch (err) {
+        console.warn(`[CleanCache] Gagal membersihkan cache sesi:`, err.message);
+    }
+}
+
+// ==========================================
 // --- MESSAGE QUEUE SYSTEM PER DEVICE ---
 // ==========================================
 const messageQueues = new Map(); // sessionId -> Array of queue items
@@ -287,7 +321,10 @@ async function processQueue(sessionId) {
 
             const item = queue[0];
             try {
-                await session.sock.sendMessage(item.phone, { text: item.message });
+                const sentMsg = await session.sock.sendMessage(item.phone, { text: item.message });
+                if (sentMsg?.key?.id) {
+                    saveMessageToStore(sentMsg.key.id, sentMsg.message || { conversation: item.message });
+                }
                 stats.totalProcessed++;
                 stats.lastProcessedAt = new Date().toISOString();
                 queue.shift(); // Selesai, hapus dari antrean
@@ -322,6 +359,9 @@ if (!fs.existsSync(SESSIONS_DIR)) {
 async function initSession(sessionId) {
     const sessionDir = path.join(SESSIONS_DIR, sessionId);
     
+    // Bersihkan penumpukan file app-state-sync jika terlalu banyak
+    cleanStaleSessionCache(sessionDir);
+
     // Inisialisasi state dari file auth spesifik folder sessionId
     const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
     const { version } = await fetchLatestBaileysVersion();
@@ -331,7 +371,15 @@ async function initSession(sessionId) {
         version,
         auth: state,
         browser: Browsers.macOS('Desktop'),
-        logger: pino({ level: 'error' })
+        logger: pino({ level: 'error' }),
+        syncFullHistory: false, // Cegah download riwayat chat masif yang memicu desync & membesarkan disk
+        markOnlineOnConnect: true,
+        getMessage: async (key) => {
+            if (key?.id && messageStore.has(key.id)) {
+                return messageStore.get(key.id);
+            }
+            return undefined;
+        }
     });
 
     // Simpan ke memory map
@@ -377,6 +425,13 @@ async function initSession(sessionId) {
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('messages.upsert', async ({ messages = [] }) => {
+        // Simpan semua pesan ke cache memory untuk melayani retry WhatsApp E2EE
+        for (const msg of messages) {
+            if (msg?.key?.id && msg?.message) {
+                saveMessageToStore(msg.key.id, msg.message);
+            }
+        }
+
         const webhookConfig = getWebhookConfig();
         if (!webhookConfig.enabled || !webhookConfig.url) return;
 
@@ -477,7 +532,10 @@ async function initSession(sessionId) {
                 const aiReply = hookResp.data?.reply || hookResp.data?.message || hookResp.data?.data?.reply;
                 if (!aiReply || typeof aiReply !== 'string' || !aiReply.trim()) continue;
 
-                await sock.sendMessage(remoteJid, { text: aiReply.trim() });
+                const aiSent = await sock.sendMessage(remoteJid, { text: aiReply.trim() });
+                if (aiSent?.key?.id) {
+                    saveMessageToStore(aiSent.key.id, aiSent.message || { conversation: aiReply.trim() });
+                }
             } catch (err) {
                 pushWebhookLog({
                     sessionId,
@@ -887,6 +945,49 @@ app.post('/api/session/reconnect', (req, res) => {
         res.json({ status: true, message: `Mencoba menghubungkan ulang sesi [${sessionId}]...` });
     } catch (e) {
         res.status(500).json({ status: false, message: 'Gagal menghubungkan ulang.', error: e.message });
+    }
+});
+
+// 8.1 Repair Sesi (Bersihkan cache kunci chat desync tanpa logout creds)
+app.post('/api/session/repair', (req, res) => {
+    const { sessionId } = req.body;
+    if (!sessionId) return res.status(400).json({ status: false, message: 'Parameter sessionId wajib diisi' });
+
+    const sessionDir = path.join(SESSIONS_DIR, sessionId);
+    if (!fs.existsSync(sessionDir)) {
+        return res.status(404).json({ status: false, message: 'Direktori sesi tidak ditemukan' });
+    }
+
+    try {
+        const session = sessions.get(sessionId);
+        if (session && session.sock) {
+            session.sock.ev.removeAllListeners('connection.update');
+            if (session.sock.ws) session.sock.ws.close();
+        }
+        sessions.delete(sessionId);
+
+        // Hapus session-*.json (ratchet kunci chat yang desync) dan app-state-sync-*.json
+        // Pertahankan creds.json agar device tidak logout
+        const files = fs.readdirSync(sessionDir);
+        let cleaned = 0;
+        for (const file of files) {
+            if (file.startsWith('session-') || file.startsWith('app-state-sync-')) {
+                try {
+                    fs.unlinkSync(path.join(sessionDir, file));
+                    cleaned++;
+                } catch (_) {}
+            }
+        }
+
+        console.log(`[Repair:${sessionId}] Membersihkan ${cleaned} cache kunci chat desync, menghubungkan ulang...`);
+        setTimeout(() => initSession(sessionId), 1500);
+
+        res.json({
+            status: true,
+            message: `Sesi [${sessionId}] berhasil diperbaiki (${cleaned} cache kunci dibersihkan). Menghubungkan ulang...`
+        });
+    } catch (e) {
+        res.status(500).json({ status: false, message: 'Gagal mereparasi sesi.', error: e.message });
     }
 });
 
