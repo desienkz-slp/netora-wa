@@ -10,7 +10,22 @@ const qrcode = require('qrcode-terminal');
 const packageInfo = require('./package.json');
 
 const app = express();
-const APP_VERSION = packageInfo.version || '0.0.0';
+// Versi otomatis dari jumlah commit git: naik 1 patch tiap commit, format X.Y.Z (maks 2 digit).
+// 1.0.0 = commit ke-69 (commit yang memperkenalkan skema ini). ponytail: batas 1.99.99 (~10k commit), naikkan major manual.
+const VERSION_BASE_COMMIT_COUNT = 69;
+const VERSION_SEGMENT_MAX = 100;
+
+function buildAppVersion() {
+    try {
+        const count = parseInt(execSync('git rev-list --count HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(), 10);
+        const offset = Math.min(VERSION_SEGMENT_MAX * VERSION_SEGMENT_MAX - 1, Math.max(0, count - VERSION_BASE_COMMIT_COUNT));
+        return `1.${Math.floor(offset / VERSION_SEGMENT_MAX)}.${offset % VERSION_SEGMENT_MAX}`;
+    } catch (_) {
+        return packageInfo.version || '1.0.0';
+    }
+}
+
+const APP_VERSION = buildAppVersion();
 
 function getGitCommitHash() {
     try {
