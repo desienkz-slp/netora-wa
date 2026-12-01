@@ -32,6 +32,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 // --- BASIC AUTHENTICATION MIDDLEWARE ---
 // ==========================================
 const CONFIG_FILE = path.join(__dirname, 'config.json');
+const BAN_STATE_FILE = path.join(__dirname, '.ban-state.json');
 
 const DEFAULT_CONFIG = {
     username: 'superadmin',
@@ -603,27 +604,49 @@ async function initSession(sessionId) {
 // ==========================================
 // --- BAN GUARD: DETEKSI IP BAN WA ---
 // ==========================================
-const banState = {
-    banned: false,
-    since: null,
-    lastCode: null,
-    // Auto-clear setelah 10 menit tanpa 405 (server.wa mungkin sudah unblock)
-    clearTimer: null,
-};
+function loadBanState() {
+    try {
+        if (fs.existsSync(BAN_STATE_FILE)) {
+            const data = JSON.parse(fs.readFileSync(BAN_STATE_FILE, 'utf8'));
+            // Jika ban tersimpan > 6 jam lalu, anggap sudah expired
+            if (data.since && (Date.now() - new Date(data.since).getTime()) > 6 * 60 * 60 * 1000) {
+                fs.unlinkSync(BAN_STATE_FILE);
+                return { banned: false, since: null, lastCode: null, clearTimer: null };
+            }
+            return { ...data, clearTimer: null };
+        }
+    } catch (_) {}
+    return { banned: false, since: null, lastCode: null, clearTimer: null };
+}
+
+function saveBanState() {
+    try {
+        fs.writeFileSync(BAN_STATE_FILE, JSON.stringify({
+            banned: banState.banned,
+            since: banState.since,
+            lastCode: banState.lastCode,
+        }));
+    } catch (_) {}
+}
+
+const banState = loadBanState();
+if (banState.banned) {
+    console.log(`[BanGuard] ⚠️  Memuat ban state dari disk: masih banned sejak ${banState.since} (kode ${banState.lastCode})`);
+}
 
 function setBanned(code) {
     banState.banned = true;
     banState.lastCode = code;
     if (!banState.since) banState.since = new Date().toISOString();
-    // Reset timer setiap kali masih dapat 405/403
+    saveBanState();
     if (banState.clearTimer) clearTimeout(banState.clearTimer);
     banState.clearTimer = setTimeout(() => {
-        // Setelah 10 menit tanpa koneksi baru yang gagal, coba anggap ban sudah lepas
         banState.banned = false;
         banState.since = null;
         banState.lastCode = null;
         banState.clearTimer = null;
-        console.log('[BanGuard] ⏰ 10 menit tanpa 405 — ban state di-clear otomatis. Coba reconnect sesi.');
+        saveBanState();
+        console.log('[BanGuard] ⏰ 10 menit tanpa 405 — ban state di-clear otomatis.');
     }, 10 * 60 * 1000);
 }
 
@@ -633,6 +656,7 @@ function clearBanned() {
     banState.since = null;
     banState.lastCode = null;
     banState.clearTimer = null;
+    saveBanState();
     console.log('[BanGuard] ✅ Koneksi berhasil — ban state di-clear.');
 }
 

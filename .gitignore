@@ -15,6 +15,10 @@ sessions/
 session/
 auth_info_baileys/
 
+# Runtime state files (tidak perlu di-commit)
+.ban-state.json
+probe_ban.js
+
 # Environment Variables
 .env
 .env.test
