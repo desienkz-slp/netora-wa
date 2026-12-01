@@ -312,11 +312,18 @@
         .toast-notification.show { transform: translateX(0); }
 
         /* Operator workspace: softer hierarchy without changing existing actions. */
-        .navbar { padding: 12px 32px; min-height: 72px; }
-        .navbar-brand { gap: 12px; }
-        .navbar-brand h1 { font-size: 1.125rem; letter-spacing: -0.35px; }
-        .navbar-actions { align-items: center; gap: 8px; }
-        .container { max-width: 1320px; gap: 24px; padding: 32px 32px 48px; }
+        .navbar { padding: 8px 24px; min-height: 52px; background: rgba(16,16,16,0.85); backdrop-filter: blur(8px); }
+        .navbar-brand { gap: 10px; }
+        .navbar-brand img { height: 24px !important; }
+        .navbar-brand h1 { font-size: 0.95rem; letter-spacing: -0.2px; }
+        .navbar-actions { align-items: center; gap: 4px; }
+        .navbar .btn-icon { min-height: 34px; padding: 0.25rem 0.75rem; border: none; background: transparent; color: var(--body); font-weight: 500; font-size: 0.8125rem; }
+        .navbar .btn-icon:hover { background: var(--canvas-soft); color: var(--ink); }
+        .navbar .btn-icon.primary { color: var(--primary); }
+        .navbar .btn-icon.has-update { background: var(--primary); color: #101010; font-weight: 600; animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.65; } }
+        .container { max-width: 1320px; gap: 24px; padding: 24px 32px 72px; }
+        .app-footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; text-align: center; color: var(--mute); font-size: 0.75rem; padding: 8px 16px; background: rgba(16,16,16,0.92); backdrop-filter: blur(8px); border-top: 1px solid var(--hairline); }
         .workspace-intro { display: flex; justify-content: space-between; align-items: end; gap: 24px; padding: 12px 0 8px; }
         .workspace-intro h2 { font-size: clamp(1.65rem, 2.5vw, 2.25rem); letter-spacing: -0.9px; line-height: 1.2; }
         .workspace-intro p { color: var(--body); font-size: 0.875rem; margin-top: 8px; }
@@ -358,10 +365,10 @@
         #settingsModal .modal-content { background: var(--canvas); }
         #toast-container { max-width: calc(100vw - 32px); }
         @media (max-width: 767px) {
-            .navbar { padding: 12px 16px; flex-wrap: wrap; gap: 12px; }
-            .navbar-brand h1 { font-size: 1rem; }
+            .navbar { padding: 8px 12px; flex-wrap: wrap; gap: 4px; }
+            .navbar-brand h1 { font-size: 0.9rem; }
             .navbar-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
-            .container { padding: 20px 16px 40px; gap: 16px; }
+            .container { padding: 16px 16px 72px; gap: 16px; }
             .workspace-intro { align-items: flex-start; flex-direction: column; padding: 4px 0; gap: 16px; }
             .card { padding: 20px 16px; }
             .session-tools { flex: 1 1 100%; max-width: none; }
@@ -417,7 +424,7 @@
         </div>
         <div class="navbar-actions">
             <button id="btnUpdateApp" class="btn-icon" onclick="onUpdateButtonClick()" title="Cek pembaruan UI &amp; Baileys">🔄 Cek Update</button>
-            <button class="btn-icon" onclick="scrollToAddDevice()" style="background: var(--primary); color: white; font-weight: 600;">＋ Tambah Device</button>
+            <button class="btn-icon primary" onclick="scrollToAddDevice()">＋ Tambah Device</button>
             <button class="btn-icon" onclick="openSettings()">⚙️ Pengaturan</button>
             <button class="btn-icon logout" onclick="logoutDashboard()">🚪 Logout</button>
         </div>
@@ -561,7 +568,7 @@
             </div>
         </section>
 
-        <footer style="text-align:center; color: var(--body); font-size: 0.8rem; padding-top: 1rem; border-top: 1px solid var(--hairline);">
+        <footer class="app-footer">
             <span id="appVersionFooter">Version: loading...</span>
         </footer>
     </main>
@@ -1499,12 +1506,15 @@
             updateAvailable = available;
             btn.innerText = label;
             btn.style.pointerEvents = 'auto';
-            btn.style.cssText = available
-                ? 'background-color: var(--primary); color: white; border: none; font-weight: 600; animation: pulse 2s infinite;'
-                : '';
+            btn.classList.toggle('has-update', available);
         }
 
         async function checkSystemUpdate(manual = false) {
+            if (manual) {
+                const btn = document.getElementById('btnUpdateApp');
+                btn.innerText = '⏳ Mengecek...';
+                btn.style.pointerEvents = 'none';
+            }
             try {
                 const res = await fetch(`${API_URL}/api/system/check-update`);
                 const json = await res.json();
@@ -1524,6 +1534,7 @@
                     if (manual) showToast(`Sudah terbaru (Baileys ${bay.installed || '-'})`, 'success');
                 }
             } catch (e) {
+                setUpdateButton(updateAvailable, updateAvailable ? '⬇️ Update Tersedia' : '🔄 Cek Update');
                 if (manual) showToast('Gagal mengecek pembaruan', 'error');
             }
         }
