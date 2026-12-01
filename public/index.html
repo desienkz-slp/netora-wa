@@ -906,7 +906,7 @@
                 if (resp && resp.banned) {
                     banner.style.display = 'block';
                     document.getElementById('banWarningMsg').textContent =
-                        `IP server (${window.location.hostname}) diblokir sementara oleh WhatsApp sejak ${resp.since ? new Date(resp.since).toLocaleTimeString('id-ID') : '-'}. Jangan buat sesi baru — tunggu hingga ban berlalu otomatis.`;
+                        `IP publik jaringan server diblokir sementara oleh WhatsApp sejak ${resp.since ? new Date(resp.since).toLocaleTimeString('id-ID') : '-'}. Jangan buat sesi baru — tunggu hingga ban berlalu otomatis.`;
                     if (btnBuat) { btnBuat.disabled = true; btnBuat.title = 'Server sedang di-ban WA'; }
                 } else {
                     banner.style.display = 'none';
