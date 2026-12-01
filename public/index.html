@@ -417,6 +417,7 @@
         </div>
         <div class="navbar-actions">
             <button id="btnUpdateApp" class="btn-icon" style="display: none; background-color: var(--primary); color: white; border: none; font-weight: 600; animation: pulse 2s infinite;" onclick="triggerSystemUpdate()">⬇️ Update Tersedia</button>
+            <button class="btn-icon" onclick="scrollToAddDevice()" style="background: var(--primary); color: white; font-weight: 600;">＋ Tambah Device</button>
             <button class="btn-icon" onclick="openSettings()">⚙️ Pengaturan</button>
             <button class="btn-icon logout" onclick="logoutDashboard()">🚪 Logout</button>
         </div>
@@ -430,11 +431,26 @@
                 <p>Pantau koneksi, hubungkan device, dan uji pengiriman dalam satu tempat.</p>
             </div>
             <div class="workspace-shortcuts" aria-label="Pintasan halaman">
+                <a href="#add-device">Tambah Device</a>
                 <a href="#sessions">Daftar sesi</a>
                 <a href="#quick-actions">Aksi cepat</a>
                 <a href="#api-guide">Panduan API</a>
             </div>
         </header>
+
+        <!-- Add Device — ditaruh di atas agar langsung terlihat -->
+        <section class="card" id="add-device" aria-labelledby="addDeviceTitle">
+            <h2 id="addDeviceTitle">＋ Hubungkan device baru</h2>
+            <p class="card-caption">Buat sesi, lalu pindai QR dengan WhatsApp untuk menghubungkan perangkat.</p>
+            <div style="display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap;">
+                <div class="form-group" style="flex: 1; min-width: 200px; margin-bottom: 0;">
+                    <label for="newSessionId">ID device (huruf kecil, angka, atau tanda -)</label>
+                    <input type="text" id="newSessionId" class="form-control" placeholder="Contoh: pusat-01">
+                </div>
+                <button class="btn" style="flex-shrink: 0;" onclick="startSession()">Buat sesi &amp; tampilkan QR</button>
+            </div>
+            <p id="sessionErrorText" style="color: var(--primary-soft); font-size: 0.85rem; margin-top: 0.75rem; display: none;"></p>
+        </section>
 
         <!-- Session List -->
         <section class="card" id="sessions" aria-labelledby="sessionsTitle">
@@ -460,17 +476,6 @@
 
         <!-- Top Row Actions -->
         <div class="top-row" id="quick-actions">
-            <div class="card">
-                <h2>Hubungkan device baru</h2>
-                <p class="card-caption">Buat sesi, lalu pindai QR dengan WhatsApp untuk menghubungkan perangkat.</p>
-                <div class="form-group">
-                    <label for="newSessionId">ID device (huruf kecil, angka, atau tanda -)</label>
-                    <input type="text" id="newSessionId" class="form-control" placeholder="Contoh: pusat-01">
-                </div>
-                <button class="btn" onclick="startSession()">Buat sesi &amp; tampilkan QR</button>
-                <p id="sessionErrorText" style="color: var(--primary-soft); font-size: 0.85rem; margin-top: 0.75rem; display: none;"></p>
-            </div>
-
             <div class="card">
                 <h2>Uji kirim pesan</h2>
                 <p class="card-caption">Cek koneksi dengan mengirim pesan percobaan ke nomor atau grup.</p>
@@ -881,6 +886,11 @@
 
         function closeSettings() {
             document.getElementById('settingsModal').classList.remove('active');
+        }
+
+        function scrollToAddDevice() {
+            const el = document.getElementById('add-device');
+            if (el) { el.scrollIntoView({ behavior: 'smooth' }); el.querySelector('input')?.focus(); }
         }
 
         function logoutDashboard() {
