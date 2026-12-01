@@ -424,17 +424,35 @@ async function initSession(sessionId) {
             if (!currentSession.disconnectedSince) {
                 currentSession.disconnectedSince = Date.now();
             }
-            const shouldReconnect = lastDisconnect.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            console.log(`[${sessionId}] Koneksi terputus, reconnecting:`, shouldReconnect);
-            
+
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+
+            // 405 = WA menolak koneksi (IP temporarily banned / rate-limited)
+            // 403 = Forbidden (IP blocked)
+            // Jangan reconnect terus menerus — gunakan exponential backoff
+            const isBanned = statusCode === 405 || statusCode === 403;
+
+            if (!currentSession.reconnectCount) currentSession.reconnectCount = 0;
+            const delay = isBanned
+                ? Math.min(300000, 30000 * Math.pow(2, currentSession.reconnectCount)) // 30s, 60s, 120s, ... max 5 menit
+                : 5000; // normal reconnect: 5 detik
+
+            const shouldReconnect = !isLoggedOut;
+
+            if (isBanned) {
+                currentSession.reconnectCount++;
+                console.log(`[${sessionId}] ⛔ WA menolak koneksi (${statusCode}). Backoff ${Math.round(delay/1000)}s (attempt #${currentSession.reconnectCount})`);
+            } else {
+                currentSession.reconnectCount = 0;
+                console.log(`[${sessionId}] Koneksi terputus (${statusCode ?? 'unknown'}), reconnecting: ${shouldReconnect}`);
+            }
+
             if (shouldReconnect) {
-                // Beri jeda 3 detik sebelum reconnect untuk menghindari infinite loop
-                setTimeout(() => initSession(sessionId), 3000);
+                setTimeout(() => initSession(sessionId), delay);
             } else {
                 console.log(`[${sessionId}] Anda telah logout / Sesi Dicabut.`);
-                // Hapus dari memori
                 sessions.delete(sessionId);
-                // Opsional: hapus folder session
                 fs.rmSync(sessionDir, { recursive: true, force: true });
             }
         } else if (connection === 'open') {
