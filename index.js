@@ -1255,16 +1255,51 @@ app.post('/api/sessions/cleanup', (req, res) => {
 // ==========================================
 // --- SYSTEM UPDATE API ---
 // ==========================================
+const BAILEYS_PKG = '@whiskeysockets/baileys';
+const NPM_VIEW_TIMEOUT_MS = 15000;
+
+function installedBaileysVersion() {
+    try {
+        return require(`${BAILEYS_PKG}/package.json`).version;
+    } catch (e) {
+        console.error('[System] Gagal baca versi Baileys:', e.message);
+        return null;
+    }
+}
+
+// Versi terbaru dalam major 6.x (7.x masih RC dan breaking)
+function latestBaileysVersion(cb) {
+    exec(`npm view ${BAILEYS_PKG}@^6 version --json`, { timeout: NPM_VIEW_TIMEOUT_MS }, (err, stdout) => {
+        if (err) return cb(null);
+        try {
+            const parsed = JSON.parse(stdout);
+            cb(Array.isArray(parsed) ? parsed[parsed.length - 1] : parsed);
+        } catch (e) {
+            cb(null);
+        }
+    });
+}
+
 app.get('/api/system/check-update', (req, res) => {
     const cfg = loadConfig();
     const branch = cfg.autoUpdate?.branch || 'main';
 
-    exec(`git fetch origin && git rev-list HEAD...origin/${branch} --count`, (err, stdout) => {
-        if (err) {
-            return res.json({ available: false, error: err.message, version: APP_VERSION, commit: APP_COMMIT, branch });
-        }
-        const count = parseInt(stdout.trim(), 10) || 0;
-        res.json({ available: count > 0, commits_behind: count, version: APP_VERSION, commit: APP_COMMIT, branch });
+    exec(`git fetch origin && git rev-list HEAD...origin/${branch} --count`, { timeout: NPM_VIEW_TIMEOUT_MS }, (err, stdout) => {
+        const base = { version: APP_VERSION, commit: APP_COMMIT, branch };
+        const count = err ? 0 : (parseInt(stdout.trim(), 10) || 0);
+        const gitError = err ? err.message : undefined;
+
+        latestBaileysVersion((latest) => {
+            const installed = installedBaileysVersion();
+            const baileysOutdated = !!(installed && latest && installed !== latest);
+            res.json({
+                ...base,
+                available: count > 0 || baileysOutdated,
+                commits_behind: count,
+                baileys: { installed, latest, outdated: baileysOutdated },
+                ...(gitError && { error: gitError }),
+            });
+        });
     });
 });
 

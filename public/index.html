@@ -416,7 +416,7 @@
             <h1>NETORA WA Gateway</h1>
         </div>
         <div class="navbar-actions">
-            <button id="btnUpdateApp" class="btn-icon" style="display: none; background-color: var(--primary); color: white; border: none; font-weight: 600; animation: pulse 2s infinite;" onclick="triggerSystemUpdate()">⬇️ Update Tersedia</button>
+            <button id="btnUpdateApp" class="btn-icon" onclick="onUpdateButtonClick()" title="Cek pembaruan UI &amp; Baileys">🔄 Cek Update</button>
             <button class="btn-icon" onclick="scrollToAddDevice()" style="background: var(--primary); color: white; font-weight: 600;">＋ Tambah Device</button>
             <button class="btn-icon" onclick="openSettings()">⚙️ Pengaturan</button>
             <button class="btn-icon logout" onclick="logoutDashboard()">🚪 Logout</button>
@@ -1492,26 +1492,48 @@
         // ==========================================
         // --- IN-APP UPDATER SYSTEM ---
         // ==========================================
-        async function checkSystemUpdate() {
+        let updateAvailable = false;
+
+        function setUpdateButton(available, label) {
+            const btn = document.getElementById('btnUpdateApp');
+            updateAvailable = available;
+            btn.innerText = label;
+            btn.style.pointerEvents = 'auto';
+            btn.style.cssText = available
+                ? 'background-color: var(--primary); color: white; border: none; font-weight: 600; animation: pulse 2s infinite;'
+                : '';
+        }
+
+        async function checkSystemUpdate(manual = false) {
             try {
                 const res = await fetch(`${API_URL}/api/system/check-update`);
                 const json = await res.json();
                 const footer = document.getElementById('appVersionFooter');
+                const bay = json.baileys || {};
                 if (footer && json.version) {
-                    footer.innerText = `Version ${json.version} (${json.commit || 'unknown'}) • branch ${json.branch || 'main'}`;
+                    footer.innerText = `Version ${json.version} (${json.commit || 'unknown'}) • branch ${json.branch || 'main'} • Baileys ${bay.installed || '-'}`;
                 }
 
                 if (json.available) {
-                    document.getElementById('btnUpdateApp').style.display = 'flex';
-                    document.getElementById('btnUpdateApp').innerText = `⬇️ Update Tersedia (${json.commits_behind})`;
+                    const parts = [];
+                    if (json.commits_behind > 0) parts.push(`UI ${json.commits_behind}`);
+                    if (bay.outdated) parts.push(`Baileys ${bay.installed}→${bay.latest}`);
+                    setUpdateButton(true, `⬇️ Update Tersedia (${parts.join(', ')})`);
+                } else {
+                    setUpdateButton(false, '🔄 Cek Update');
+                    if (manual) showToast(`Sudah terbaru (Baileys ${bay.installed || '-'})`, 'success');
                 }
             } catch (e) {
-                // Ignore errors
+                if (manual) showToast('Gagal mengecek pembaruan', 'error');
             }
         }
 
+        function onUpdateButtonClick() {
+            return updateAvailable ? triggerSystemUpdate() : checkSystemUpdate(true);
+        }
+
         async function triggerSystemUpdate() {
-            if (!(await showConfirm(`PENTING!\n\nAda pembaruan sistem yang tersedia. Apakah Anda ingin meng-update dan me-restart sistem sekarang?`, true))) return;
+            if (!(await showConfirm(`PENTING!\n\nUpdate UI/backend dan Baileys akan dijalankan lalu sistem di-restart. Lanjutkan?`, true))) return;
             try {
                 document.getElementById('btnUpdateApp').innerText = '🔄 Mengupdate...';
                 document.getElementById('btnUpdateApp').style.pointerEvents = 'none';
@@ -1527,8 +1549,7 @@
                 }, 15000);
             } catch (e) {
                 showToast('Gagal memicu pembaruan', 'error');
-                document.getElementById('btnUpdateApp').innerText = '⬇️ Update Tersedia';
-                document.getElementById('btnUpdateApp').style.pointerEvents = 'auto';
+                setUpdateButton(true, '⬇️ Update Tersedia');
             }
         }
 
