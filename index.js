@@ -1299,7 +1299,7 @@ app.post('/api/system/trigger-update', (req, res) => {
     
     setTimeout(() => {
         console.log('[System] Triggering Auto-Update...');
-        exec(`git pull origin ${branch} && npm install --omit=dev && pm2 restart netora-wa`, (err, stdout, stderr) => {
+        exec(`git pull origin ${branch} && npm install --omit=dev && npm update @whiskeysockets/baileys --omit=dev && pm2 restart netora-wa`, (err, stdout, stderr) => {
             if (err) console.error('[System] Auto-Update failed:', err);
             else console.log('[System] Auto-Update success:', stdout);
         });
