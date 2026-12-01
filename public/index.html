@@ -438,6 +438,12 @@
             </div>
         </header>
 
+        <!-- Ban Warning Banner -->
+        <div id="banWarningBanner" style="display:none; background:#7f1d1d; color:#fca5a5; border:1px solid #991b1b; border-radius:10px; padding:1rem 1.25rem; margin-bottom:1rem; font-size:0.9rem; line-height:1.6;">
+            <strong>⛔ Server WA sedang di-ban sementara oleh WhatsApp</strong><br>
+            <span id="banWarningMsg">IP server diblokir sementara. QR tidak bisa di-generate. Jangan buat sesi baru dulu — tunggu beberapa saat sampai ban berlalu.</span>
+        </div>
+
         <!-- Add Device — ditaruh di atas agar langsung terlihat -->
         <section class="card" id="add-device" aria-labelledby="addDeviceTitle">
             <h2 id="addDeviceTitle">＋ Hubungkan device baru</h2>
@@ -694,8 +700,12 @@
                 document.getElementById('loginSection').style.display = 'none';
                 document.getElementById('appSection').style.display = 'flex';
                 fetchSessions(); // Mulai load data
+                checkBanStatus();
                 if (!window.pollingInterval) {
                     window.pollingInterval = setInterval(fetchSessions, 10000);
+                }
+                if (!window.banCheckInterval) {
+                    window.banCheckInterval = setInterval(checkBanStatus, 30000);
                 }
             } else {
                 document.getElementById('appSection').style.display = 'none';
@@ -886,6 +896,23 @@
 
         function closeSettings() {
             document.getElementById('settingsModal').classList.remove('active');
+        }
+
+        async function checkBanStatus() {
+            try {
+                const resp = await fetch('/api/system/ban-status').then(r => r.ok ? r.json() : null);
+                const banner = document.getElementById('banWarningBanner');
+                const btnBuat = document.querySelector('#add-device .btn');
+                if (resp && resp.banned) {
+                    banner.style.display = 'block';
+                    document.getElementById('banWarningMsg').textContent =
+                        `IP server (${window.location.hostname}) diblokir sementara oleh WhatsApp sejak ${resp.since ? new Date(resp.since).toLocaleTimeString('id-ID') : '-'}. Jangan buat sesi baru — tunggu hingga ban berlalu otomatis.`;
+                    if (btnBuat) { btnBuat.disabled = true; btnBuat.title = 'Server sedang di-ban WA'; }
+                } else {
+                    banner.style.display = 'none';
+                    if (btnBuat) { btnBuat.disabled = false; btnBuat.title = ''; }
+                }
+            } catch (_) {}
         }
 
         function scrollToAddDevice() {

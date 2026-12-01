@@ -442,6 +442,7 @@ async function initSession(sessionId) {
 
             if (isBanned) {
                 currentSession.reconnectCount++;
+                setBanned(statusCode);
                 console.log(`[${sessionId}] ⛔ WA menolak koneksi (${statusCode}). Backoff ${Math.round(delay/1000)}s (attempt #${currentSession.reconnectCount})`);
             } else {
                 currentSession.reconnectCount = 0;
@@ -459,6 +460,8 @@ async function initSession(sessionId) {
             currentSession.connected = true;
             currentSession.qr = null;
             currentSession.disconnectedSince = null;
+            currentSession.reconnectCount = 0;
+            clearBanned();
             console.log(`[${sessionId}] ✅ WA Berhasil Terhubung!`);
             if (getQueue(sessionId).length > 0) {
                 processQueue(sessionId);
@@ -598,6 +601,42 @@ async function initSession(sessionId) {
 }
 
 // ==========================================
+// --- BAN GUARD: DETEKSI IP BAN WA ---
+// ==========================================
+const banState = {
+    banned: false,
+    since: null,
+    lastCode: null,
+    // Auto-clear setelah 10 menit tanpa 405 (server.wa mungkin sudah unblock)
+    clearTimer: null,
+};
+
+function setBanned(code) {
+    banState.banned = true;
+    banState.lastCode = code;
+    if (!banState.since) banState.since = new Date().toISOString();
+    // Reset timer setiap kali masih dapat 405/403
+    if (banState.clearTimer) clearTimeout(banState.clearTimer);
+    banState.clearTimer = setTimeout(() => {
+        // Setelah 10 menit tanpa koneksi baru yang gagal, coba anggap ban sudah lepas
+        banState.banned = false;
+        banState.since = null;
+        banState.lastCode = null;
+        banState.clearTimer = null;
+        console.log('[BanGuard] ⏰ 10 menit tanpa 405 — ban state di-clear otomatis. Coba reconnect sesi.');
+    }, 10 * 60 * 1000);
+}
+
+function clearBanned() {
+    if (banState.clearTimer) clearTimeout(banState.clearTimer);
+    banState.banned = false;
+    banState.since = null;
+    banState.lastCode = null;
+    banState.clearTimer = null;
+    console.log('[BanGuard] ✅ Koneksi berhasil — ban state di-clear.');
+}
+
+// ==========================================
 // --- HELPER CEK STATUS REGISTRASI SESI ---
 // ==========================================
 function isSessionRegistered(sessionDir) {
@@ -728,7 +767,7 @@ setTimeout(cleanupStaleSessions, 30 * 1000);
 // 1. Memulai Sesi Baru (Men-generate QR)
 app.post('/api/session/start', (req, res) => {
     const { sessionId } = req.body;
-    
+
     if (!sessionId) {
         return res.status(400).json({ status: false, message: 'Parameter sessionId wajib diisi' });
     }
@@ -742,7 +781,16 @@ app.post('/api/session/start', (req, res) => {
         return res.status(400).json({ status: false, message: `Sesi ${sessionId} sudah aktif atau dalam proses.` });
     }
 
-    // Panggil fungsi inisialisasi
+    // Ban guard: jangan buat sesi baru saat IP kena ban WA
+    if (banState.banned) {
+        return res.status(503).json({
+            status: false,
+            banned: true,
+            message: `Server WA Gateway sedang dalam masa ban sementara dari WhatsApp (kode ${banState.lastCode}). Harap tunggu beberapa saat lalu coba lagi.`,
+            since: banState.since,
+        });
+    }
+
     initSession(sessionId);
     res.json({ status: true, message: `Proses inisialisasi sesi [${sessionId}] dimulai. Silakan hit endpoint /api/qr untuk melihat QR Code.` });
 });
@@ -1193,6 +1241,18 @@ app.get('/api/system/check-update', (req, res) => {
         }
         const count = parseInt(stdout.trim(), 10) || 0;
         res.json({ available: count > 0, commits_behind: count, version: APP_VERSION, commit: APP_COMMIT, branch });
+    });
+});
+
+app.get('/api/system/ban-status', (req, res) => {
+    res.json({
+        status: true,
+        banned: banState.banned,
+        since: banState.since,
+        code: banState.lastCode,
+        message: banState.banned
+            ? `IP server sedang di-ban sementara oleh WhatsApp (kode ${banState.lastCode}). QR tidak bisa di-generate. Harap tunggu beberapa saat.`
+            : 'Server normal, tidak ada ban aktif.',
     });
 });
 
